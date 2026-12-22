@@ -1,0 +1,21 @@
+server {
+    listen 80;
+    server_name _;
+    root /var/www/html;
+    client_max_body_size ${UPLOAD_LIMIT};
+
+    location = / {
+        rewrite ^ /index.php last;
+    }
+
+    location ~ ^/(index|url|show_config_errors|js/messages|themes/[a-zA-Z0-9_-]+/css/theme)\.php$ {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param HTTP_PROXY "";
+        fastcgi_pass phpmyadmin-fpm:9000;
+        fastcgi_read_timeout 300s;
+    }
+
+    location ~ \.php { return 404; }
+    location / { try_files $uri =404; }
+}

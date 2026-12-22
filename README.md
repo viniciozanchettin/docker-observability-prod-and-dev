@@ -10,6 +10,34 @@ e dashboards provisionados no Grafana.
 - Docker Engine e Docker Compose v2.
 - Acesso ao socket da API do Docker para coleta de métricas e logs.
 
+## Atualizar uma instalação existente
+
+Faça backup dos volumes antes de atualizar, especialmente ao migrar do
+Grafana 11 para o 13. Se o seu `.env` define `PHP_VERSION`, ajuste para
+`8.3.38` ou remova a variável para seguir a versão padrão do projeto.
+Com os perfis desejados ativos, execute:
+
+```sh
+docker compose pull --ignore-buildable
+docker compose build --pull --no-cache
+docker compose up -d
+docker compose ps -a
+```
+
+O serviço auxiliar `loki-ready` consulta `/ready` na inicialização e termina
+com código 0 quando o Loki está pronto. Isso libera o Alloy e o Grafana.
+
+O build usa BuildKit e requer acesso ao Docker Hub, aos repositórios de
+pacotes das distribuições, ao GitHub, ao proxy de módulos Go e ao Packagist.
+Em `docker/updates/`, as imagens Alpine recebem atualizações de pacotes e as
+imagens Ubuntu atualizam `login` e `passwd`. O MariaDB usa o mesmo gosu 1.20
+recompilado com Go 1.27.5. O phpMyAdmin usa Twig 3.32.1 e Symfony Cache 6.4.53.
+
+Use `--pull --no-cache` nas atualizações para obter as correções publicadas
+desde o último build. Verifique as imagens finais com um scanner de CVEs
+antes de implantar, pois bibliotecas compiladas nos binários podem exigir
+novas versões dos fornecedores.
+
 ## Preparar e iniciar
 
 1. Copie `.env.example` para `.env` e altere as senhas de MariaDB e Grafana.
@@ -36,7 +64,7 @@ COMPOSE_PROFILES=production,database,observability
 
 Produção e desenvolvimento podem ser iniciados sem o perfil `database`, mas
 aplicações que dependem do banco precisam dele ativo. O perfil `database`
-inclui MariaDB e phpMyAdmin.
+inclui MariaDB e phpMyAdmin. O Nginx do serviço `phpmyadmin` recebe as requisições e as encaminha ao `phpmyadmin-fpm`.
 
 Para desligar componentes já iniciados sem apagar volumes, execute `docker
 compose stop` com os serviços correspondentes, por exemplo:
@@ -44,7 +72,7 @@ compose stop` com os serviços correspondentes, por exemplo:
 ```sh
 docker compose --profile development stop php-development nginx-development
 docker compose --profile observability stop grafana prometheus docker-metrics alloy loki
-docker compose --profile database stop phpmyadmin mysql
+docker compose --profile database stop phpmyadmin phpmyadmin-fpm mysql
 ```
 
 Para habilitá-los novamente, ajuste `COMPOSE_PROFILES` no `.env` e rode

@@ -1,9 +1,10 @@
-ARG PHP_VERSION=8.3
+ARG PHP_VERSION=8.3.38
 FROM php:${PHP_VERSION}-fpm-alpine
 
-COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
+COPY --from=composer:2.11.4 /usr/bin/composer /usr/local/bin/composer
 
-RUN apk add --no-cache \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache \
         curl \
         freetype \
         icu-libs \

@@ -14,7 +14,7 @@ services:
     build:
       context: ./docker/php
       args:
-        PHP_VERSION: ${PHP_VERSION:-8.3}
+        PHP_VERSION: ${PHP_VERSION:-8.3.38}
     restart: unless-stopped
     working_dir: /var/www/html
     volumes:
@@ -27,7 +27,10 @@ services:
     profiles: ["production"]
     labels:
       environment: production
-    image: nginx:1.28-alpine
+    build:
+      context: ./docker/updates
+      args:
+        BASE_IMAGE: nginx:1.30.9-alpine
     restart: unless-stopped
     ports:
       - "${PRODUCTION_PORT:-8000}:80"
@@ -48,7 +51,7 @@ services:
     build:
       context: ./docker/php
       args:
-        PHP_VERSION: ${PHP_VERSION:-8.3}
+        PHP_VERSION: ${PHP_VERSION:-8.3.38}
     restart: unless-stopped
     working_dir: /var/www/html
     volumes:
@@ -61,7 +64,10 @@ services:
     profiles: ["development"]
     labels:
       environment: development
-    image: nginx:1.28-alpine
+    build:
+      context: ./docker/updates
+      args:
+        BASE_IMAGE: nginx:1.30.9-alpine
     restart: unless-stopped
     ports:
       - "${DEVELOPMENT_PORT:-8001}:80"
@@ -79,7 +85,11 @@ services:
     profiles: ["database"]
     labels:
       environment: shared
-    image: mariadb:11.4
+    build:
+      context: ./docker/updates
+      target: database
+      args:
+        BASE_IMAGE: mariadb:11.4.14
     restart: unless-stopped
     environment:
       MYSQL_DATABASE: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}
@@ -98,46 +108,73 @@ services:
       start_period: 30s
     logging: *default-logging
 
-  phpmyadmin:
+  phpmyadmin-fpm:
     profiles: ["database"]
     labels:
       environment: shared
-    image: phpmyadmin:5.2-apache
+    build:
+      context: ./docker/updates
+      dockerfile: phpmyadmin.Dockerfile
+      target: app
     restart: unless-stopped
     environment:
       PMA_HOST: mysql
       PMA_PORT: 3306
       UPLOAD_LIMIT: ${PHPMYADMIN_UPLOAD_LIMIT:-64M}
-    ports:
-      - "${PHPMYADMIN_PORT:-8002}:80"
     depends_on:
       mysql:
         condition: service_healthy
+    logging: *default-logging
+
+  phpmyadmin:
+    profiles: ["database"]
+    labels:
+      environment: shared
+    build:
+      context: ./docker/updates
+      dockerfile: phpmyadmin.Dockerfile
+      target: web
+    restart: unless-stopped
+    environment:
+      UPLOAD_LIMIT: ${PHPMYADMIN_UPLOAD_LIMIT:-64M}
+    ports:
+      - "${PHPMYADMIN_PORT:-8002}:80"
+    depends_on:
+      - phpmyadmin-fpm
     logging: *default-logging
 
   loki:
     profiles: ["observability"]
     labels:
       environment: observability
-    image: grafana/loki:3.4.2
+    image: grafana/loki:3.7.11
     restart: unless-stopped
     command: ["-config.file=/etc/loki/local-config.yaml"]
     volumes:
       - ./docker/loki/config.yaml:/etc/loki/local-config.yaml:ro
       - loki-data:/loki
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:3100/ready"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 20s
+    logging: *default-logging
+
+  # A imagem do Loki não inclui shell nem cliente HTTP.
+  loki-ready:
+    profiles: ["observability"]
+    build:
+      context: ./docker/updates
+      args:
+        BASE_IMAGE: curlimages/curl:8.24.0
+        RUNTIME_USER: "curl_user"
+    depends_on: [loki]
+    command: ["--fail", "--retry", "24", "--retry-all-errors", "--retry-delay", "5", "--max-time", "5", "http://loki:3100/ready"]
     logging: *default-logging
 
   alloy:
     profiles: ["observability"]
     labels:
       environment: observability
-    image: grafana/alloy:v1.8.3
+    build:
+      context: ./docker/updates
+      args:
+        BASE_IMAGE: grafana/alloy:v1.23.0
     restart: unless-stopped
     user: "473:473"
     group_add:
@@ -151,15 +188,18 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - alloy-data:/var/lib/alloy/data
     depends_on:
-      loki:
-        condition: service_healthy
+      loki-ready:
+        condition: service_completed_successfully
     logging: *default-logging
 
   docker-metrics:
     profiles: ["observability"]
     labels:
       environment: observability
-    image: telegraf:1.34-alpine
+    build:
+      context: ./docker/updates
+      args:
+        BASE_IMAGE: telegraf:1.41.0-alpine
     restart: unless-stopped
     user: telegraf
     group_add:
@@ -173,7 +213,7 @@ services:
     profiles: ["observability"]
     labels:
       environment: observability
-    image: prom/prometheus:v3.2.1
+    image: prom/prometheus:v3.17.0
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -188,7 +228,11 @@ services:
     profiles: ["observability"]
     labels:
       environment: observability
-    image: grafana/grafana:11.6.0
+    build:
+      context: ./docker/updates
+      args:
+        BASE_IMAGE: grafana/grafana:13.4.1
+        RUNTIME_USER: "472"
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
@@ -201,8 +245,8 @@ services:
       - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./docker/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
-      loki:
-        condition: service_healthy
+      loki-ready:
+        condition: service_completed_successfully
     logging: *default-logging
 
 volumes:
